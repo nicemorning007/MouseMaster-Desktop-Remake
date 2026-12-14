@@ -68,12 +68,12 @@ internal sealed class Overlay : Window
         internal OverlayFrame? Frame { get; set; }
         private Typeface labels = null!;
         private Brush background = null!, foreground = null!;
+        private Pen? labelBorder, targetBorder;
         private static readonly Typeface Heading = new("Microsoft YaHei UI");
         private static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(18, 34, 51));
         private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(47, 223, 202));
         private static readonly Pen Border = new(Ink, 1.5);
         private static readonly Pen Line = new(Accent, 2);
-        private static readonly Pen Outline = new(new SolidColorBrush(Color.FromArgb(195, 15, 162, 192)), 1.5);
         private readonly FormattedText?[] alphabet = new FormattedText?[26];
         private double cachedSize;
         private Preferences? cachedSettings;
@@ -87,6 +87,10 @@ internal sealed class Overlay : Window
                 labels = LabelStyle.Typeface(f.Settings.LabelFont);
                 background = LabelStyle.Brush(f.Settings.LabelBackground, f.Settings.BackgroundTransparency);
                 foreground = LabelStyle.Brush(f.Settings.LabelForeground);
+                labelBorder = f.Settings.HideLabelBorder ? null :
+                    new Pen(LabelStyle.Brush(f.Settings.LabelBorder), f.Settings.BorderWidth);
+                targetBorder = f.Settings.HideTargetBorder ? null :
+                    new Pen(LabelStyle.Brush(f.Settings.TargetBorder, 24), 1.5);
                 Array.Clear(alphabet);
             }
             var dpi = VisualTreeHelper.GetDpi(this);
@@ -97,6 +101,8 @@ internal sealed class Overlay : Window
                 new(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
                     heading ? Heading : labels, size, brush, 1);
             var title = Text(f.Status, 13 * scale, Brushes.White, true);
+            if (title.Width > width - 32 * scale)
+                title = Text(f.Status, Math.Max(1, 13 * scale * (width - 32 * scale) / title.Width), Brushes.White, true);
             double tx = (width - title.Width) / 2;
             double ty = 10 * scale;
             if (f.Mode is Mode.Controls or Mode.Text && f.Targets.Length != 0)
@@ -129,7 +135,7 @@ internal sealed class Overlay : Window
                 9 * scale, 9 * scale);
             dc.DrawText(title, new Point(tx, ty + 7 * scale));
 
-            void Label(string value, double x, double y, double font)
+            void Label(string value, double x, double y, double font, bool inStrip = false)
             {
                 if (cachedSize != font)
                 {
@@ -139,14 +145,23 @@ internal sealed class Overlay : Window
                 FormattedText Glyph(char c) => c is >= 'A' and <= 'Z'
                     ? alphabet[c - 'A'] ??= Text(c.ToString(), font, foreground)
                     : Text(c.ToString(), font, foreground);
-                var text = Glyph(value[0]);
-                var second = value.Length == 2 ? Glyph(value[1]) : null;
-                double w = Math.Ceiling(text.Width + (second?.Width ?? 0)) + 10, h = Math.Ceiling(text.Height) + 4;
-                double left = Math.Clamp(Math.Round(x - w / 2), 1, Math.Max(1, width - w - 1));
-                double top = Math.Clamp(Math.Round(y - h / 2), 1, Math.Max(1, height - h - 1));
-                dc.DrawRoundedRectangle(background, f.Settings.DarkLabels ? Line : Border, new Rect(left, top, w, h), 4, 4);
-                dc.DrawText(text, new Point(left + 5, top + 2));
-                if (second != null) dc.DrawText(second, new Point(left + 5 + text.Width, top + 2));
+                double advance = 0;
+                foreach (char c in value) advance += Glyph(c).Width;
+                double w = Math.Ceiling(advance) + 10, h = Math.Ceiling(Glyph(value[0]).Height) + 4;
+                double left = Math.Round(x - w / 2), top = Math.Round(y - h / 2);
+                if (!inStrip)
+                {
+                    left = Math.Clamp(left, 1, Math.Max(1, width - w - 1));
+                    top = Math.Clamp(top, 1, Math.Max(1, height - h - 1));
+                }
+                dc.DrawRoundedRectangle(background, labelBorder, new Rect(left, top, w, h), 4, 4);
+                double offset = left + 5;
+                foreach (char c in value)
+                {
+                    var glyph = Glyph(c);
+                    dc.DrawText(glyph, new Point(offset, top + 2));
+                    offset += glyph.Width;
+                }
             }
 
             if (f.Text is { } selection)
@@ -157,24 +172,45 @@ internal sealed class Overlay : Window
                 if (selection.Characters.Length != 0)
                 {
                     var row = Local(selection.Row);
-                    dc.DrawRectangle(null, Outline, row);
-                    dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(40, 47, 223, 202)), Line, Local(selection.Segment));
+                    if (targetBorder != null) dc.DrawRectangle(null, targetBorder, row);
                     double font = f.Settings.FontSize * scale;
-                    double slot = Math.Min(64 * scale, (width - 32 * scale) / selection.Characters.Length);
-                    double stripWidth = slot * selection.Characters.Length;
-                    double stripHeight = 54 * scale + font * 1.6;
+                    int count = 0;
+                    double slot = 36 * scale;
+                    foreach (string code in selection.Labels)
+                    {
+                        if (!code.StartsWith(f.Prefix, StringComparison.Ordinal)) continue;
+                        count++;
+                        slot = Math.Max(slot, Text(code[f.Prefix.Length..], font, foreground).Width + 18 * scale);
+                    }
+                    double rowHeight = 54 * scale + font * 1.6;
+                    int columns = Math.Clamp((int)((width - 32 * scale) / slot), 1, count);
+                    int rows = (count + columns - 1) / columns;
+                    double available = height - title.Height - 64 * scale;
+                    double zoom = Math.Clamp(available / (rows * rowHeight), 0.01, 1);
+                    double stripWidth = columns * slot * zoom;
+                    double stripHeight = rows * rowHeight * zoom;
                     double left = (width - stripWidth) / 2;
+                    double minTop = ty < height / 2 ? ty + title.Height + 24 * scale : 10 * scale;
+                    double maxTop = (ty < height / 2 ? height : ty) - stripHeight - 10 * scale;
                     double top = row.Bottom + 10 * scale;
-                    if (top + stripHeight > height - 10 * scale) top = row.Top - stripHeight - 10 * scale;
+                    if (top > maxTop) top = row.Top - stripHeight - 10 * scale;
+                    top = Math.Clamp(top, minTop, Math.Max(minTop, maxTop));
                     dc.DrawRoundedRectangle(Ink, null, new Rect(left - 8 * scale, top, stripWidth + 16 * scale,
                         stripHeight), 8 * scale, 8 * scale);
+                    dc.PushTransform(new ScaleTransform(zoom, zoom, left, top));
+                    int visible = 0;
                     for (int i = 0; i < selection.Characters.Length; i++)
                     {
-                        double x = left + (i + .5) * slot;
+                        var code = selection.Labels[i];
+                        if (!code.StartsWith(f.Prefix, StringComparison.Ordinal)) continue;
+                        double x = left + (visible % columns + .5) * slot;
+                        double y = top + visible / columns * rowHeight;
+                        visible++;
                         var glyph = Text(selection.Characters[i], 20 * scale, Brushes.White, true);
-                        dc.DrawText(glyph, new Point(x - glyph.Width / 2, top + 7 * scale));
-                        Label(Preferences.HintKeys[i].ToString(), x, top + 40 * scale + font * .8, font);
+                        dc.DrawText(glyph, new Point(x - glyph.Width / 2, y + 7 * scale));
+                        Label(code[f.Prefix.Length..], x, y + 40 * scale + font * .8, font, inStrip: true);
                     }
+                    dc.Pop();
                 }
             }
             if (f.Mode is Mode.Grid or Mode.Recursive)
@@ -210,7 +246,8 @@ internal sealed class Overlay : Window
             {
                 if (target.Bounds.IsEmpty || !target.Label.StartsWith(f.Prefix, StringComparison.Ordinal)) continue;
                 var box = target.Bounds;
-                dc.DrawRectangle(null, Outline, new Rect(box.X - f.Screen.X, box.Y - f.Screen.Y, box.Width, box.Height));
+                if (targetBorder != null)
+                    dc.DrawRectangle(null, targetBorder, new Rect(box.X - f.Screen.X, box.Y - f.Screen.Y, box.Width, box.Height));
                 if (target.Anchor != target.Center)
                 {
                     var center = new Point(target.Center.X - f.Screen.X, target.Center.Y - f.Screen.Y);

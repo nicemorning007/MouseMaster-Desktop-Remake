@@ -26,7 +26,7 @@ internal static class TargetFinder
     ];
 
     internal static async Task<Target[]> ScanAccessibility(nint foreground, Rectangle area, bool screen, Size labelSize,
-        CancellationToken cancellation)
+        string initials, CancellationToken cancellation)
     {
         if (!Slots.Wait(0)) return [];
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -88,15 +88,23 @@ internal static class TargetFinder
         catch (TimeoutException) { /* Keep any targets already collected. */ }
         catch (Exception) when (!cancellation.IsCancellationRequested) { return []; }
         finally { budget.Cancel(); }
-        lock (found) return Label(found.OrderBy(p => p.Y).ThenBy(p => p.X).ToArray());
+        lock (found) return Label(found.OrderBy(p => p.Y).ThenBy(p => p.X).ToArray(), initials);
     }
 
-    internal static Target[] Label(Point[] points)
+    internal static string LabelCode(int index, int count, string initials = Preferences.HintKeys)
     {
         const string keys = Preferences.HintKeys;
-        return points.Select((p, i) => new Target(p, points.Length <= keys.Length
-            ? keys[i].ToString() : $"{keys[i / keys.Length]}{keys[i % keys.Length]}")).ToArray();
+        string suffix = "";
+        for (long capacity = initials.Length; count > capacity; capacity *= keys.Length)
+        {
+            suffix = keys[index % keys.Length] + suffix;
+            index /= keys.Length;
+        }
+        return initials[index] + suffix;
     }
+
+    internal static Target[] Label(Point[] points, string initials) =>
+        points.Select((p, i) => new Target(p, LabelCode(i, points.Length, initials))).ToArray();
 
     internal static Rectangle Cell(Rectangle area, int columns, int rows, int index)
     {
@@ -107,11 +115,12 @@ internal static class TargetFinder
 
     internal static Point Center(Rectangle area) => new(area.X + area.Width / 2, area.Y + area.Height / 2);
 
-    internal static Target[] Mesh(Rectangle area, Preferences preferences, Size labelSize)
+    internal static Target[] Mesh(Rectangle area, Preferences preferences, Size labelSize,
+        string initials = Preferences.HintKeys)
     {
         int columns = Math.Clamp(area.Width / labelSize.Width, 1, preferences.Columns);
         int rows = Math.Clamp(area.Height / labelSize.Height, 1, preferences.Rows);
         return Label(Enumerable.Range(0, columns * rows)
-            .Select(i => Center(Cell(area, columns, rows, i))).ToArray());
+            .Select(i => Center(Cell(area, columns, rows, i))).ToArray(), initials);
     }
 }

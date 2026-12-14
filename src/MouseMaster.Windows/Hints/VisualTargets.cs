@@ -52,7 +52,7 @@ internal static class VisualTargets
     }
 
     internal static Target[] Find(Rectangle area, nint window, int font, Size labelSize, bool narrow,
-        bool overlayHidden, CancellationToken token)
+        bool overlayHidden, string initials, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         double dpi = Native.LabelPixels(area, 96) / 96d;
@@ -79,7 +79,7 @@ internal static class VisualTargets
             ArrayPool<int>.Shared.Return(pixels, clearArray: true);
         }
         token.ThrowIfCancellationRequested();
-        return Place(candidates, area, window, width, height, font, labelSize, narrow, token);
+        return Place(candidates, area, window, width, height, font, labelSize, narrow, initials, token);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -208,7 +208,7 @@ internal static class VisualTargets
     }
 
     private static Target[] Place(List<Candidate> candidates, Rectangle area, nint window, int w, int h,
-        int font, Size labelSize, bool narrow, CancellationToken token)
+        int font, Size labelSize, bool narrow, string initials, CancellationToken token)
     {
         int labelWidth = labelSize.Width, labelHeight = labelSize.Height;
         int columns = (area.Width + labelWidth - 1) / labelWidth;
@@ -279,7 +279,7 @@ internal static class VisualTargets
             chosen.Add((center, bounds, anchor));
         }
         var sorted = chosen.OrderBy(t => t.Center.Y).ThenBy(t => t.Center.X).ToArray();
-        var result = TargetFinder.Label(sorted.Select(t => t.Center).ToArray());
+        var result = TargetFinder.Label(sorted.Select(t => t.Center).ToArray(), initials);
         for (int i = 0; i < result.Length; i++)
             result[i] = result[i] with { Bounds = sorted[i].Bounds, Anchor = sorted[i].Anchor };
         return result;

@@ -12,23 +12,26 @@ internal enum HintSource { Vision, Narrow, Accessibility, Grid }
 internal enum Command
 {
     Up, Left, Down, Right, LeftButton, RightButton, MiddleButton, Drag,
-    Scroll, Fast, Grid, Hints, Recursive, Controls, Screen, Quit, SelectText
+    Scroll, Fast, Grid, Hints, Recursive, Controls, Screen, Quit, SelectText, Forward, Back
 }
 
 internal sealed record Preferences
 {
     public static readonly string[] Names = [
         "向上", "向左", "向下", "向右", "左键", "右键", "中键", "锁定 / 释放左键",
-        "滚动修饰键", "加速", "四宫格", "字母网格", "九宫格", "控件提示", "切换屏幕", "退出控制", "快速选字"
+        "滚动修饰键", "加速", "四宫格", "字母网格", "九宫格", "控件提示", "切换屏幕", "退出控制", "快速选字",
+        "鼠标前进", "鼠标后退"
     ];
     // Append choices to preserve the modifier indices stored by earlier versions.
     public static readonly string[] Modifiers = ["Alt", "Ctrl + Alt", "Ctrl + Shift", "Alt + Shift",
         "Win", "Win + Ctrl", "Win + Alt", "Win + Shift", "Win + Ctrl + Shift", "Win + Ctrl + Alt", "Win + Alt + Shift"];
     public static readonly uint[] ModifierCodes = [1, 3, 6, 5, 8, 10, 9, 12, 14, 11, 13];
-    public static readonly string[] HintSources = ["视觉识别", "精简视觉", "Windows UIA", "字母网格"];
+    public static readonly string[] HintSources = ["视觉", "精确视觉", "Windows UIA", "字母网格"];
     public const string Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     public const string HintKeys = "QWERTASDFGZXCVBYUIOPHJKLNM";
     public static readonly IReadOnlyDictionary<int, string> PrecisionKeys = BuildPrecisionKeys();
+    public static readonly IReadOnlyDictionary<int, string> CharacterKeys = PrecisionKeys
+        .Where(pair => pair.Key != (int)VirtualKey.CapsLock).ToDictionary();
 
     private static Dictionary<int, string> BuildPrecisionKeys()
     {
@@ -45,7 +48,12 @@ internal sealed record Preferences
     public int Modifier { get; init; }
     public char Activate { get; init; } = 'E';
     public char Identify { get; init; } = 'F';
-    public string Keys { get; init; } = "IJKLUOPBXVGTRFCQS";
+    public string Keys { get; init; } = "IJKLUOPBXVGTRFCQSYH";
+    public int CharacterKey { get; init; } = (int)VirtualKey.Space;
+    internal string CharacterLabel => CharacterKeys[CharacterKey];
+    // These commands are active only before the first label letter in control hints.
+    internal string HintInitials => HintKeys.Replace(this[Command.SelectText].ToString(), "")
+        .Replace(((char)CharacterKey).ToString(), "");
     public int PrecisionKey { get; init; } = (int)VirtualKey.CapsLock;
     internal string PrecisionLabel => PrecisionKeys[PrecisionKey];
     public int InitialSpeed { get; init; } = 350;
@@ -56,9 +64,15 @@ internal sealed record Preferences
     public int Rows { get; init; } = 9;
     public int FontSize { get; init; } = 16;
     public string LabelFont { get; init; } = "Consolas";
-    public const int Gold = 0xFFDF6B, Ink = 0x122233, White = 0xFFFFFF;
+    public const int Gold = 0xFFDF6B, Ink = 0x122233, White = 0xFFFFFF, Mint = 0x2FDFCA;
     public int LabelBackground { get; init; } = Gold;
     public int LabelForeground { get; init; } = Ink;
+    public int LabelBorder { get; init; } = Ink;
+    public bool HideLabelBorder { get; init; }
+    public const int Cyan = 0x0FA2C0;
+    public int TargetBorder { get; init; } = Cyan;
+    public bool HideTargetBorder { get; init; }
+    internal double BorderWidth => HideLabelBorder ? 0 : DarkLabels ? 2 : 1.5;
     public int BackgroundTransparency { get; init; }
     public bool AutoClick { get; init; }
     public bool WholeScreen { get; init; }
@@ -87,6 +101,8 @@ internal sealed record Preferences
         }
         if (!PrecisionKeys.ContainsKey(PrecisionKey))
             throw new InvalidDataException("请选择有效的精细移动键。");
+        if (!CharacterKeys.ContainsKey(CharacterKey) || CharacterKey == this[Command.SelectText])
+            throw new InvalidDataException("请选择与快速选字不同的逐字选取键。");
         int conflict = Keys.IndexOf((char)PrecisionKey);
         if (conflict >= 0)
             throw new InvalidDataException($"按键 {PrecisionLabel} 同时分配给了「{Names[conflict]}」和「精细移动」。");
@@ -94,6 +110,7 @@ internal sealed record Preferences
             throw new InvalidDataException("起步速度不能超过最高速度。");
         if (string.IsNullOrWhiteSpace(LabelFont) || LabelFont.Length > 256 ||
             LabelBackground is < 0 or > White || LabelForeground is < 0 or > White ||
+            LabelBorder is < 0 or > White || TargetBorder is < 0 or > White ||
             BackgroundTransparency is < 0 or > 100)
             throw new InvalidDataException("请检查标签字体、颜色和背景透明度。");
         if (InitialSpeed is < 50 or > 1000 || MaxSpeed is < 100 or > 4000 ||
@@ -121,6 +138,14 @@ internal sealed record Preferences
                 LabelBackground = settings.DarkLabels ? Ink : Gold,
                 LabelForeground = settings.DarkLabels ? White : Ink
             };
+        }
+        if (settings.Keys?.Length == (int)Command.Forward)
+        {
+            // The original S binding becomes the two-label action. Keep all other custom assignments.
+            string keys = settings.Keys;
+            foreach (char preferred in "YH")
+                keys += (preferred + Letters).First(c => !keys.Contains(c) && settings.PrecisionKey != c);
+            settings = settings with { Keys = keys, LabelBorder = settings.DarkLabels ? Mint : Ink };
         }
         settings.Validate();
         return settings;

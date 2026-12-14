@@ -73,6 +73,43 @@ internal static class TextTargets
         return lines.Values.OrderBy(l => l.Bounds.Top).ThenBy(l => l.Bounds.Left).ToArray();
     }
 
+    // Keep every visible line, staggering adjacent rows instead of paging through them.
+    internal static Target[] LabelLines(TextLine[] lines, Rectangle screen, Size label, CancellationToken token)
+    {
+        var targets = new Target[lines.Length];
+        if (lines.Length > 0)
+        {
+            int letters = TargetFinder.LabelCode(0, lines.Length).Length;
+            label.Width = (label.Width - 13) * letters / 2 + 13;
+        }
+        int columns = Math.Max(1, screen.Width / label.Width);
+        var nextFree = new int[columns];
+        Array.Fill(nextFree, screen.Top);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var box = lines[i].Bounds;
+            int y = box.Top + box.Height / 2;
+            int preferred = Math.Max(0, (box.Left - screen.Left) / label.Width - 1);
+            int column = preferred;
+            for (int d = 0; d < columns; d++)
+            {
+                if (preferred + d < columns && nextFree[preferred + d] <= y) { column = preferred + d; break; }
+                if (preferred >= d && nextFree[preferred - d] <= y) { column = preferred - d; break; }
+            }
+            nextFree[column] = y + label.Height;
+            int x = screen.Left + column * label.Width + label.Width / 2;
+            targets[i] = new(new(box.Left, y), TargetFinder.LabelCode(i, lines.Length), box, new(x, y));
+        }
+        return targets;
+    }
+
+    // A visual hint can identify one word within a longer UIA row. Require an actual
+    // overlap so an icon or empty space never silently selects the nearest line.
+    internal static TextLine? LineAt(TextLine[] lines, Target target) =>
+        lines.Where(line => line.Bounds.Contains(target.Center))
+            .OrderBy(line => line.Bounds.Height).ThenBy(line => line.Bounds.Width).FirstOrDefault();
+
     // Enumerate only the chosen line. Glyph widths come from the application, including
     // proportional fonts and CJK text. A word-sized fallback unit is not a character.
     internal static TextGlyph[] Characters(TextLine line, CancellationToken token)

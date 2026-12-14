@@ -19,7 +19,7 @@ internal sealed partial class InputHost
 {
     private bool Precision => held.Contains(settings.PrecisionKey);
     private Mode mode;
-    private bool returnToMouse, wholeScreen, left, right, middle, locked;
+    private bool returnToMouse, wholeScreen, left, right, middle, locked, forward, back;
     private Rectangle screen, area;
     private nint foreground;
     private readonly Stack<Rectangle> history = [];
@@ -54,11 +54,13 @@ internal sealed partial class InputHost
         if (left && !locked) SetButton(ref left, false, 2);
         if (right) SetButton(ref right, false, 8);
         if (middle) SetButton(ref middle, false, 32);
+        if (forward) SetButton(ref forward, false, 0x80, 2);
+        if (back) SetButton(ref back, false, 0x80, 1);
     }
 
-    private static void SetButton(ref bool current, bool press, uint flag)
+    private static void SetButton(ref bool current, bool press, uint flag, int data = 0)
     {
-        if (current != press && Native.Mouse(press ? flag : flag * 2)) current = press;
+        if (current != press && Native.Mouse(press ? flag : flag * 2, data)) current = press;
     }
 
     private void Enter(Mode next)
@@ -77,11 +79,7 @@ internal sealed partial class InputHost
         foreground = Native.GetForegroundWindow();
         screen = Screen.FromPoint(Native.Cursor).Bounds;
         area = screen;
-        if (next == Mode.Text)
-        {
-            FindText();
-            return;
-        }
+        if (next == Mode.Text) return;
         if (next == Mode.Controls)
         {
             wholeScreen = settings.WholeScreen;
@@ -106,7 +104,7 @@ internal sealed partial class InputHost
         {
             Mode.Mouse => (locked ? $"拖动中   {p[Command.Drag]} 释放" : "鼠标控制") +
                 (Precision ? " · 精细移动" : "") +
-                $"    {p[Command.Controls]} 控件    {p[Command.Hints]} 网格    {p[Command.SelectText]} 选字    Esc 退出",
+                $"    {p[Command.Controls]} 控件    {p[Command.Hints]} 网格    {p[Command.SelectText]} 快速选字    Esc 退出",
             Mode.Grid => $"四宫格   {p.Keys[..4]} 缩小范围    Backspace 撤回    Enter 确定",
             Mode.Recursive => "九宫格   UIO  JKL  M,.    Backspace 撤回    Enter 确定",
             Mode.Hints => "字母网格    输入标签定位    Esc 返回",
@@ -125,6 +123,8 @@ internal sealed partial class InputHost
         }
     }
 
+    private string SelectionKeys => $"{settings[Command.SelectText]} 快速选字    {settings.CharacterLabel} 逐字选取";
+
     private void Identify()
     {
         CancelScan();
@@ -138,13 +138,14 @@ internal sealed partial class InputHost
         }
         if (hintSource == HintSource.Grid)
         {
-            targets = TargetFinder.Mesh(area, settings, LabelSize);
-            status = (wholeScreen ? "当前屏幕" : "当前窗口") + " · 字母网格    ] 视觉    [ UIA    Tab 切换范围    空格 选字";
+            targets = TargetFinder.Mesh(area, settings, LabelSize, settings.HintInitials);
+            status = (wholeScreen ? "当前屏幕" : "当前窗口") + $" · 字母网格    ] 视觉    [ UIA    Tab 范围    {SelectionKeys}";
             Show();
             return;
         }
         if (hintSource == HintSource.Accessibility)
         {
+            if (mode == Mode.Text) { FindTextLines(); return; }
             status = "正在查询 Windows UIA…    ] 视觉    Tab 切换范围    Esc 返回";
             Show();
         }
@@ -166,19 +167,20 @@ internal sealed partial class InputHost
         var window = wholeScreen ? 0 : foreground;
         int font = Native.LabelPixels(region, settings.FontSize);
         var labelSize = LabelSize;
+        var initials = settings.HintInitials;
         var start = Stopwatch.GetTimestamp();
         string empty = "未找到目标";
         Target[] result;
         try
         {
             if (method == HintSource.Accessibility)
-                result = await TargetFinder.ScanAccessibility(foreground, region, wholeScreen, labelSize, token)
+                result = await TargetFinder.ScanAccessibility(foreground, region, wholeScreen, labelSize, initials, token)
                     .ConfigureAwait(false);
             else
             {
                 bool hidden = await hideOverlay(token).ConfigureAwait(false);
                 result = await Task.Run(() => VisualTargets.Find(region, window, font, labelSize,
-                    method == HintSource.Narrow, hidden, token), token).ConfigureAwait(false);
+                    method == HintSource.Narrow, hidden, initials, token), token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { return; }
@@ -195,12 +197,18 @@ internal sealed partial class InputHost
         var elapsed = Stopwatch.GetElapsedTime(start);
         _ = dispatcher.InvokeAsync(() =>
         {
-            if (token.IsCancellationRequested || mode != Mode.Controls) return;
+            if (token.IsCancellationRequested || mode is not (Mode.Controls or Mode.Text)) return;
             if (Native.GetForegroundWindow() != foreground) { Back(); return; }
-            targets = result.Length > 0 ? result : TargetFinder.Mesh(area, settings, labelSize);
+            CancelScan();
+            if (mode == Mode.Text)
+            {
+                SetTextTargets(result, empty);
+                return;
+            }
+            targets = result.Length > 0 ? result : TargetFinder.Mesh(area, settings, labelSize, initials);
             status = (wholeScreen ? "屏幕" : "窗口") + " · " + Preferences.HintSources[(int)method] +
                 (result.Length == 0 ? $" · {empty}，已改用网格" : $" · {result.Length} 个目标") +
-                $" · {elapsed.TotalMilliseconds:0} ms    ] 视觉    [ UIA    ; 网格    Tab 范围    空格 选字";
+                $" · {elapsed.TotalMilliseconds:0} ms    ] 视觉    [ UIA    ; 网格    Tab 范围    {SelectionKeys}";
             Show();
         });
     }
@@ -213,9 +221,10 @@ internal sealed partial class InputHost
             SelectText(key);
             return true;
         }
-        if (mode == Mode.Controls && key == (int)Keys.Space)
+        if (mode == Mode.Controls && (prefix.Length == 0 || key is < 'A' or > 'Z') &&
+            (key == settings.CharacterKey || key == settings[Command.SelectText]))
         {
-            BeginTextSelection();
+            BeginTextSelection(key == settings.CharacterKey);
             return true;
         }
         if (mode is Mode.Hints or Mode.Controls)
@@ -246,6 +255,9 @@ internal sealed partial class InputHost
                 break;
             case Command.RightButton: SetButton(ref right, true, 8); break;
             case Command.MiddleButton: SetButton(ref middle, true, 32); break;
+            // MOUSEEVENTF_XDOWN / XUP use mouseData to distinguish XBUTTON2 and XBUTTON1.
+            case Command.Forward: SetButton(ref forward, true, 0x80, 2); break;
+            case Command.Back: SetButton(ref back, true, 0x80, 1); break;
             case Command.Drag:
                 SetButton(ref left, !locked, 2);
                 locked = left;
@@ -274,6 +286,8 @@ internal sealed partial class InputHost
         if (key == settings[Command.LeftButton] && !locked) SetButton(ref left, false, 2);
         if (key == settings[Command.RightButton]) SetButton(ref right, false, 8);
         if (key == settings[Command.MiddleButton]) SetButton(ref middle, false, 32);
+        if (key == settings[Command.Forward]) SetButton(ref forward, false, 0x80, 2);
+        if (key == settings[Command.Back]) SetButton(ref back, false, 0x80, 1);
         UpdateMotion();
         if (key == settings.PrecisionKey) Show();
     }
@@ -295,19 +309,42 @@ internal sealed partial class InputHost
         End();
     }
 
+    private bool SwitchSource(int key)
+    {
+        HintSource? next = key switch
+        {
+            (int)Keys.OemOpenBrackets => HintSource.Accessibility,
+            (int)Keys.OemCloseBrackets => hintSource == HintSource.Vision ? HintSource.Narrow : HintSource.Vision,
+            (int)Keys.OemSemicolon when mode == Mode.Controls => HintSource.Grid,
+            _ => null
+        };
+        if (next == null) return false;
+        hintSource = next.Value;
+        if (mode == Mode.Text) ClearTextSelection();
+        Identify();
+        return true;
+    }
+
+    private int MatchLabel(int key, string[]? labels = null)
+    {
+        if (key is < 'A' or > 'Z') return -1;
+        string typed = prefix + (char)key;
+        int count = labels?.Length ?? targets.Length;
+        for (int i = 0; i < count; i++)
+        {
+            string label = labels == null ? targets[i].Label : labels[i];
+            if (!label.StartsWith(typed, StringComparison.Ordinal)) continue;
+            if (label == typed) { prefix = ""; return i; }
+            prefix = typed;
+            Show();
+            break;
+        }
+        return -1;
+    }
+
     private void SelectTarget(int key)
     {
-        if (mode == Mode.Controls && key is (int)Keys.OemCloseBrackets or (int)Keys.OemOpenBrackets or (int)Keys.OemSemicolon)
-        {
-            hintSource = key switch
-            {
-                (int)Keys.OemOpenBrackets => HintSource.Accessibility,
-                (int)Keys.OemSemicolon => HintSource.Grid,
-                _ => hintSource == HintSource.Vision ? HintSource.Narrow : HintSource.Vision
-            };
-            Identify();
-            return;
-        }
+        if (mode == Mode.Controls && SwitchSource(key)) return;
         if (key == 9 && mode == Mode.Controls)
         {
             wholeScreen = !wholeScreen;
@@ -320,13 +357,10 @@ internal sealed partial class InputHost
             else { prefix = prefix[..^1]; Show(); }
             return;
         }
-        if (key is < 'A' or > 'Z' || targets.Length == 0) return;
-        string typed = prefix + (char)key;
-        var matches = targets.Where(t => t.Label.StartsWith(typed, StringComparison.Ordinal)).ToArray();
-        if (matches.Length == 0) return;
-        if (matches[0].Label != typed) { prefix = typed; Show(); return; }
+        int index = MatchLabel(key);
+        if (index < 0) return;
         if (mode == Mode.Controls && foreground != Native.GetForegroundWindow()) { Back(); return; }
-        var point = matches[0].Center;
+        var point = targets[index].Center;
         if (!Native.SetCursorPos(point.X, point.Y) || Native.Cursor != point)
         {
             End("无法将指针移到目标位置，已取消本次操作。");

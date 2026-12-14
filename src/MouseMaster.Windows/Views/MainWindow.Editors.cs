@@ -16,6 +16,8 @@ public partial class MainWindow
     private Brush Accent => (Brush)FindResource("Accent");
     private ComboBox modifier = null!, activateKey = null!, identifyKey = null!;
     private ComboBox precisionKey = null!;
+    private ComboBox characterKey = null!;
+    private CheckBox startAtLogin = null!;
     private ComboBox defaultHints = null!;
     private readonly ComboBox[] actions = new ComboBox[Preferences.Names.Length];
     private Slider initial = null!, maximum = null!, acceleration = null!, wheel = null!;
@@ -95,6 +97,10 @@ public partial class MainWindow
         var grid = new UniformGrid { Columns = 2 };
         map.Children.Add(grid);
         for (int i = 0; i < actions.Length; i++) actions[i] = Key(grid, Preferences.Names[i]);
+        var selection = Group(Keyboard, "控件提示中选字", "快速选字沿用上方的按键。逐字选取可单独设键，两者不能相同。");
+        characterKey = Key(selection, "逐字选取", Preferences.CharacterKeys);
+        characterKey.DisplayMemberPath = "Value";
+        characterKey.SelectedValuePath = "Key";
 
         var speeds = Group(Motion, "普通指针速度");
         initial = Range(speeds, "起步速度", 50, 1000, 10, "像素 / 秒");
@@ -106,18 +112,19 @@ public partial class MainWindow
         Group(Motion, "精细移动", "按住精细移动键，指针以每秒 35 至 55 像素移动，滚轮也会减速。松开恢复原速。可在「快捷键」页更换按键。");
         Group(Motion, "拖动", "按住左键对应的按键并移动即可拖动。也可以使用锁定左键功能，再按一次释放。退出鼠标控制时会自动释放按键。");
 
-        var labels = Group(Hints, "控件提示", "视觉识别只在触发时读取所选区域的屏幕像素，在本机处理，不保存截图。精简视觉会过滤低对比度和不确定的目标。");
+        var labels = Group(Hints, "控件提示", "视觉识别只在触发时读取所选区域的屏幕像素，在本机处理，不保存截图。精确视觉会过滤低对比度和不确定的目标。");
         defaultHints = Key(labels, "默认识别方式", Preferences.HintSources);
         wholeScreen = Option(labels, "默认查找鼠标所在屏幕的控件（包括任务栏）");
         autoClick = Option(labels, "选中控件或字母网格标签后自动左击并退出");
         BuildLabelStyle();
-        Group(Hints, "快速选字", "在控件提示中按空格，依次选择起始行、起始字符、结束行和结束字符。方向键左右翻页，退格键撤回，Esc 取消。仅限当前窗口中支持 Windows UIA 文本定位的可见区域。");
-        Group(Hints, "在提示中切换", "按 ] 使用视觉识别，再按一次切换精简视觉。按 [ 使用 Windows 辅助功能接口，按分号显示网格。Tab 切换窗口与屏幕，退格键撤回输入。");
+        Group(Hints, "选字", "快速选字（默认 S）只需输入首尾两个标签。控件提示中按逐字选取键（默认空格），可分别指定首尾字符，需应用提供 UIA 字符位置。两种方式均在当前窗口内拖选，退格键撤回，Esc 取消。");
+        Group(Hints, "在提示中切换", "控件提示和选字时，按 ] 切换视觉与精确视觉，按 [ 使用 Windows UIA。控件提示中按分号显示网格，Tab 切换窗口与屏幕。");
         var mesh = Group(Hints, "字母网格", "未识别到控件时也会显示此网格。空间不足时会自动减少行列，避免标签重叠。");
         columns = Range(mesh, "最多列数", 4, 26, 1, "列");
         rows = Range(mesh, "最多行数", 3, 24, 1, "行");
         Group(Hints, "逐级定位", "四宫格模式按方向键保留一半区域。九宫格模式按 U I O、J K L、M , . 选择对应格子。按退格键撤回，空格重置，Enter 返回鼠标控制。");
         var general = Group(General, "常规设置");
+        startAtLogin = Option(general, "开机自启（当前用户登录 Windows 后在托盘运行）");
         closeToTray = Option(general, "关闭窗口时最小化到托盘，双击托盘图标重新打开");
         indicator = Option(general, "鼠标控制时在屏幕顶部显示状态条");
         Group(General, "临时停用", "在左下角或托盘菜单中暂停快捷键，程序会立即结束当前操作并释放全局快捷键。下次启动会重新启用。");
@@ -131,6 +138,7 @@ public partial class MainWindow
         activateKey.SelectedItem = p.Activate.ToString();
         identifyKey.SelectedItem = p.Identify.ToString();
         precisionKey.SelectedValue = p.PrecisionKey;
+        characterKey.SelectedValue = p.CharacterKey;
         for (int i = 0; i < actions.Length; i++) actions[i].SelectedItem = p.Keys[i].ToString();
         initial.Value = p.InitialSpeed;
         maximum.Value = p.MaxSpeed;
@@ -154,6 +162,7 @@ public partial class MainWindow
         Activate = ((string)activateKey.SelectedItem)[0],
         Identify = ((string)identifyKey.SelectedItem)[0],
         PrecisionKey = (int)precisionKey.SelectedValue,
+        CharacterKey = (int)characterKey.SelectedValue,
         Keys = string.Concat(actions.Select(box => (string)box.SelectedItem)),
         InitialSpeed = (int)initial.Value,
         MaxSpeed = (int)maximum.Value,
@@ -168,10 +177,14 @@ public partial class MainWindow
         Indicator = indicator.IsChecked == true,
         MinimizeToTray = closeToTray.IsChecked == true,
         LabelFont = (string)labelFont.SelectedItem,
-        LabelBackground = backgroundColor,
-        LabelForeground = foregroundColor,
+        LabelBackground = background.Rgb,
+        LabelForeground = foreground.Rgb,
+        LabelBorder = border.Rgb,
+        HideLabelBorder = hideBorder.IsChecked == true,
+        TargetBorder = targetBorder.Rgb,
+        HideTargetBorder = hideTargetBorder.IsChecked == true,
         BackgroundTransparency = (int)transparency.Value,
-        DarkLabels = backgroundColor == Preferences.Ink && foregroundColor == Preferences.White
+        DarkLabels = background.Rgb == Preferences.Ink && foreground.Rgb == Preferences.White
     };
 
     private void RefreshHome()
@@ -208,6 +221,8 @@ public partial class MainWindow
         }
         Shortcut("控件提示", p.Chord(p.Identify));
         Shortcut("快速选字", p[Command.SelectText].ToString());
+        Shortcut("鼠标前进", p[Command.Forward].ToString());
+        Shortcut("鼠标后退", p[Command.Back].ToString());
         Shortcut("滚动", $"{p[Command.Scroll]} + 方向键");
         Shortcut("中键", p[Command.MiddleButton].ToString());
         Shortcut("锁定 / 释放左键", p[Command.Drag].ToString());
@@ -217,7 +232,7 @@ public partial class MainWindow
         Shortcut("切换屏幕", p[Command.Screen].ToString());
         Shortcut("左击并退出", ".");
         Shortcut("退出控制", $"{p[Command.Quit]} 或 Esc");
-        Shortcut("控件提示中选字", "空格");
+        Shortcut("控件提示中逐字选取", p.CharacterLabel);
         Guide.Text = $"按 {p.Chord(p.Identify)}，或在鼠标控制中按 {p[Command.Controls]}。按 Tab 切换当前窗口和整个屏幕，输入目标上的字母。" +
             (p.AutoClick ? "选中后自动左击并退出。" : $"选中后按 {p[Command.LeftButton]} 左击，或按 {p[Command.RightButton]} 右击。");
     }

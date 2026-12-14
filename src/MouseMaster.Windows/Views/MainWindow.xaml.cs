@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private Preferences settings = new();
     private bool enabled, exiting, dirty, loading;
     private Mode mode;
+    internal bool CanStartHidden => enabled && Notice.Foreground != Brushes.Firebrick;
 
     public MainWindow()
     {
@@ -49,6 +50,12 @@ public partial class MainWindow : Window
         tray.DoubleClick += (_, _) => Restore();
         BuildEditors();
         Fill(settings);
+        try { startAtLogin.IsChecked = LoginStartup.Enabled; }
+        catch (Exception e)
+        {
+            startAtLogin.IsEnabled = false;
+            error ??= $"无法读取开机自启设置。{e.Message}";
+        }
         RefreshHome();
         HomeNav.IsChecked = true;
         TryConfigure(settings, true);
@@ -71,7 +78,7 @@ public partial class MainWindow : Window
             Mode.Idle => "等待快捷键",
             Mode.Mouse => "鼠标控制中",
             Mode.Controls => "控件提示中",
-            Mode.Text => "快速选字中",
+            Mode.Text => "选字中",
             _ => "网格定位中"
         };
         StateDot.Fill = enabled ? Brushes.SeaGreen : Brushes.DarkOrange;
@@ -94,10 +101,10 @@ public partial class MainWindow : Window
         RadioButton[] items = [HomeNav, KeyNav, MotionNav, HintNav, GeneralNav];
         string[] descriptions = [
             "这里显示当前生效的按键。进入鼠标控制后，按 Esc 即可退出。",
-            "全局快捷键可随时使用。下方的单键只在鼠标控制模式下生效。",
+            "全局快捷键可随时使用。单键操作仅在对应模式下生效。",
             MotionDescription,
             "通过字母标签或逐步缩小网格，定位屏幕上的目标。",
-            "管理窗口关闭行为和屏幕提示。"
+            "管理开机自启、窗口关闭行为和屏幕提示。"
         ];
         int index = Array.IndexOf(items, sender);
         for (int i = 0; i < pages.Length; i++)
@@ -136,6 +143,7 @@ public partial class MainWindow : Window
     private void Defaults(object sender, RoutedEventArgs args)
     {
         Fill(new Preferences());
+        if (startAtLogin.IsEnabled) startAtLogin.IsChecked = false;
         Edited();
         Notify("所有页面已恢复默认值，保存后生效。");
     }
@@ -144,10 +152,18 @@ public partial class MainWindow : Window
     {
         try
         {
+            background.Validate();
+            foreground.Validate();
+            border.Validate();
+            targetBorder.Validate();
             var next = ReadEditors();
             next.Validate();
             if (!TryConfigure(next, enabled)) return;
-            try { next.Save(); }
+            try
+            {
+                if (startAtLogin.IsEnabled) LoginStartup.Save(next, startAtLogin.IsChecked == true);
+                else next.Save();
+            }
             catch
             {
                 TryConfigure(settings, enabled);
