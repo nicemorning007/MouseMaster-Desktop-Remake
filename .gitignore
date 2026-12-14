@@ -1,0 +1,11 @@
+# .NET
+bin/
+obj/
+/dist/
+
+# Local editor settings
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
