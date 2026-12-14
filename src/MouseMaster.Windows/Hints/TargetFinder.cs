@@ -25,7 +25,7 @@ internal static class TargetFinder
         ControlType.Slider, ControlType.HeaderItem, ControlType.MenuBar
     ];
 
-    internal static async Task<Target[]> ScanAccessibility(nint foreground, Rectangle area, bool screen, int font,
+    internal static async Task<Target[]> ScanAccessibility(nint foreground, Rectangle area, bool screen, Size labelSize,
         CancellationToken cancellation)
     {
         if (!Slots.Wait(0)) return [];
@@ -72,8 +72,8 @@ internal static class TargetFinder
                             var point = new Point((int)(box.Left + box.Width / 2), (int)(box.Top + box.Height / 2));
                             if (!area.Contains(point) ||
                                 Native.GetAncestor(Native.WindowFromPoint(point), 2) != window) continue;
-                            if (found.Any(p => Math.Abs(p.X - point.X) < font * 1.2 + 12 &&
-                                               Math.Abs(p.Y - point.Y) < font * 1.2 + 6)) continue;
+                            if (found.Any(p => Math.Abs(p.X - point.X) < labelSize.Width &&
+                                               Math.Abs(p.Y - point.Y) < labelSize.Height)) continue;
                             lock (found) found.Add(point);
                         }
                     }
@@ -107,11 +107,10 @@ internal static class TargetFinder
 
     internal static Point Center(Rectangle area) => new(area.X + area.Width / 2, area.Y + area.Height / 2);
 
-    internal static Target[] Mesh(Rectangle area, Preferences preferences)
+    internal static Target[] Mesh(Rectangle area, Preferences preferences, Size labelSize)
     {
-        int font = Native.LabelPixels(area, preferences.FontSize);
-        int columns = Math.Clamp(area.Width / (font * 5 / 4 + 14), 1, preferences.Columns);
-        int rows = Math.Clamp(area.Height / (font * 5 / 4 + 8), 1, preferences.Rows);
+        int columns = Math.Clamp(area.Width / labelSize.Width, 1, preferences.Columns);
+        int rows = Math.Clamp(area.Height / labelSize.Height, 1, preferences.Rows);
         return Label(Enumerable.Range(0, columns * rows)
             .Select(i => Center(Cell(area, columns, rows, i))).ToArray());
     }

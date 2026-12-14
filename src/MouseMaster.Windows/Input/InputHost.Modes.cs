@@ -32,6 +32,7 @@ internal sealed partial class InputHost
     private void End(string error)
     {
         CancelScan();
+        ClearTextSelection();
         motion.Stop();
         mode = Mode.Idle;
         held.Clear();
@@ -63,17 +64,24 @@ internal sealed partial class InputHost
     private void Enter(Mode next)
     {
         CancelScan();
+        ClearTextSelection();
         motion.Stop();
         ReleaseButtons();
         held.RemoveWhere(key => key != settings.PrecisionKey);
         history.Clear();
         targets = [];
         prefix = "";
-        if (next == Mode.Controls && mode != Mode.Controls) returnToMouse = mode != Mode.Idle;
+        if (next is Mode.Controls or Mode.Text && mode is not (Mode.Controls or Mode.Text))
+            returnToMouse = mode != Mode.Idle;
         mode = next;
         foreground = Native.GetForegroundWindow();
         screen = Screen.FromPoint(Native.Cursor).Bounds;
         area = screen;
+        if (next == Mode.Text)
+        {
+            FindText();
+            return;
+        }
         if (next == Mode.Controls)
         {
             wholeScreen = settings.WholeScreen;
@@ -81,13 +89,13 @@ internal sealed partial class InputHost
             Identify();
             return;
         }
-        if (next == Mode.Hints) targets = TargetFinder.Mesh(area, settings);
+        if (next == Mode.Hints) targets = TargetFinder.Mesh(area, settings, LabelSize);
         Show();
     }
 
     private void Back()
     {
-        if (mode == Mode.Mouse || (mode == Mode.Controls && !returnToMouse)) End();
+        if (mode == Mode.Mouse || (mode is Mode.Controls or Mode.Text && !returnToMouse)) End();
         else Enter(Mode.Mouse);
     }
 
@@ -98,13 +106,23 @@ internal sealed partial class InputHost
         {
             Mode.Mouse => (locked ? $"拖动中   {p[Command.Drag]} 释放" : "鼠标控制") +
                 (Precision ? " · 精细移动" : "") +
-                $"    {p[Command.Controls]} 控件    {p[Command.Hints]} 网格    Esc 退出",
+                $"    {p[Command.Controls]} 控件    {p[Command.Hints]} 网格    {p[Command.SelectText]} 选字    Esc 退出",
             Mode.Grid => $"四宫格   {p.Keys[..4]} 缩小范围    Backspace 撤回    Enter 确定",
             Mode.Recursive => "九宫格   UIO  JKL  M,.    Backspace 撤回    Enter 确定",
             Mode.Hints => "字母网格    输入标签定位    Esc 返回",
             _ => status
         };
-        present(new(mode, settings, screen, area, status, targets, prefix));
+        present(new(mode, settings, screen, area, status, targets, prefix, textPreview));
+    }
+
+    private Size LabelSize
+    {
+        get
+        {
+            double scale = Native.LabelPixels(screen, 96) / 96d;
+            return new((int)Math.Ceiling(2 * glyphSize.Width * scale) + 13,
+                (int)Math.Ceiling(glyphSize.Height * scale) + 7);
+        }
     }
 
     private void Identify()
@@ -120,8 +138,8 @@ internal sealed partial class InputHost
         }
         if (hintSource == HintSource.Grid)
         {
-            targets = TargetFinder.Mesh(area, settings);
-            status = (wholeScreen ? "当前屏幕" : "当前窗口") + " · 字母网格    ] 视觉    [ UIA    Tab 切换范围";
+            targets = TargetFinder.Mesh(area, settings, LabelSize);
+            status = (wholeScreen ? "当前屏幕" : "当前窗口") + " · 字母网格    ] 视觉    [ UIA    Tab 切换范围    空格 选字";
             Show();
             return;
         }
@@ -147,18 +165,19 @@ internal sealed partial class InputHost
         var region = area;
         var window = wholeScreen ? 0 : foreground;
         int font = Native.LabelPixels(region, settings.FontSize);
+        var labelSize = LabelSize;
         var start = Stopwatch.GetTimestamp();
         string empty = "未找到目标";
         Target[] result;
         try
         {
             if (method == HintSource.Accessibility)
-                result = await TargetFinder.ScanAccessibility(foreground, region, wholeScreen, font, token)
+                result = await TargetFinder.ScanAccessibility(foreground, region, wholeScreen, labelSize, token)
                     .ConfigureAwait(false);
             else
             {
-                bool hidden = await hideForCapture(token).ConfigureAwait(false);
-                result = await Task.Run(() => VisualTargets.Find(region, window, font,
+                bool hidden = await hideOverlay(token).ConfigureAwait(false);
+                result = await Task.Run(() => VisualTargets.Find(region, window, font, labelSize,
                     method == HintSource.Narrow, hidden, token), token).ConfigureAwait(false);
             }
         }
@@ -178,10 +197,10 @@ internal sealed partial class InputHost
         {
             if (token.IsCancellationRequested || mode != Mode.Controls) return;
             if (Native.GetForegroundWindow() != foreground) { Back(); return; }
-            targets = result.Length > 0 ? result : TargetFinder.Mesh(area, settings);
+            targets = result.Length > 0 ? result : TargetFinder.Mesh(area, settings, labelSize);
             status = (wholeScreen ? "屏幕" : "窗口") + " · " + Preferences.HintSources[(int)method] +
                 (result.Length == 0 ? $" · {empty}，已改用网格" : $" · {result.Length} 个目标") +
-                $" · {elapsed.TotalMilliseconds:0} ms    ] 视觉    [ UIA    ; 网格    Tab 范围";
+                $" · {elapsed.TotalMilliseconds:0} ms    ] 视觉    [ UIA    ; 网格    Tab 范围    空格 选字";
             Show();
         });
     }
@@ -189,6 +208,16 @@ internal sealed partial class InputHost
     private bool KeyPressed(int key)
     {
         if (key == 0x1B) { Back(); return true; }
+        if (mode == Mode.Text)
+        {
+            SelectText(key);
+            return true;
+        }
+        if (mode == Mode.Controls && key == (int)Keys.Space)
+        {
+            BeginTextSelection();
+            return true;
+        }
         if (mode is Mode.Hints or Mode.Controls)
         {
             SelectTarget(key);
@@ -226,6 +255,7 @@ internal sealed partial class InputHost
             case Command.Recursive: Enter(Mode.Recursive); break;
             case Command.Hints: Enter(Mode.Hints); break;
             case Command.Controls: Enter(Mode.Controls); break;
+            case Command.SelectText: BeginTextSelection(); break;
             case Command.Quit: End(); break;
             case Command.Screen:
                 var screens = Screen.AllScreens.OrderBy(s => s.Bounds.X).ThenBy(s => s.Bounds.Y).ToArray();

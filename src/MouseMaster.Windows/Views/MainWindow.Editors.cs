@@ -20,7 +20,7 @@ public partial class MainWindow
     private readonly ComboBox[] actions = new ComboBox[Preferences.Names.Length];
     private Slider initial = null!, maximum = null!, acceleration = null!, wheel = null!;
     private Slider columns = null!, rows = null!, font = null!;
-    private CheckBox autoClick = null!, wholeScreen = null!, indicator = null!, closeToTray = null!, dark = null!;
+    private CheckBox autoClick = null!, wholeScreen = null!, indicator = null!, closeToTray = null!;
 
     private void Edited()
     {
@@ -84,7 +84,7 @@ public partial class MainWindow
 
     private void BuildEditors()
     {
-        var global = Group(Keyboard, "全局快捷键");
+        var global = Group(Keyboard, "全局快捷键", "部分 Win 组合键已被系统占用，如 Win + E。注册失败时请更换字母或组合修饰键。");
         modifier = Key(global, "组合修饰键", Preferences.Modifiers);
         activateKey = Key(global, "开启或结束鼠标控制");
         identifyKey = Key(global, "直接显示控件提示");
@@ -110,8 +110,8 @@ public partial class MainWindow
         defaultHints = Key(labels, "默认识别方式", Preferences.HintSources);
         wholeScreen = Option(labels, "默认查找鼠标所在屏幕的控件（包括任务栏）");
         autoClick = Option(labels, "选中控件或字母网格标签后自动左击并退出");
-        dark = Option(labels, "使用深色标签");
-        font = Range(labels, "标签字号", 11, 26, 1, "像素");
+        BuildLabelStyle();
+        Group(Hints, "快速选字", "在控件提示中按空格，依次选择起始行、起始字符、结束行和结束字符。方向键左右翻页，退格键撤回，Esc 取消。仅限当前窗口中支持 Windows UIA 文本定位的可见区域。");
         Group(Hints, "在提示中切换", "按 ] 使用视觉识别，再按一次切换精简视觉。按 [ 使用 Windows 辅助功能接口，按分号显示网格。Tab 切换窗口与屏幕，退格键撤回输入。");
         var mesh = Group(Hints, "字母网格", "未识别到控件时也会显示此网格。空间不足时会自动减少行列，避免标签重叠。");
         columns = Range(mesh, "最多列数", 4, 26, 1, "列");
@@ -144,7 +144,7 @@ public partial class MainWindow
         defaultHints.SelectedIndex = (int)p.DefaultHints;
         indicator.IsChecked = p.Indicator;
         closeToTray.IsChecked = p.MinimizeToTray;
-        dark.IsChecked = p.DarkLabels;
+        FillLabelStyle(p);
         loading = false;
     }
 
@@ -167,7 +167,11 @@ public partial class MainWindow
         DefaultHints = (HintSource)defaultHints.SelectedIndex,
         Indicator = indicator.IsChecked == true,
         MinimizeToTray = closeToTray.IsChecked == true,
-        DarkLabels = dark.IsChecked == true
+        LabelFont = (string)labelFont.SelectedItem,
+        LabelBackground = backgroundColor,
+        LabelForeground = foregroundColor,
+        BackgroundTransparency = (int)transparency.Value,
+        DarkLabels = backgroundColor == Preferences.Ink && foregroundColor == Preferences.White
     };
 
     private void RefreshHome()
@@ -203,6 +207,7 @@ public partial class MainWindow
             Row(Shortcuts, name, key);
         }
         Shortcut("控件提示", p.Chord(p.Identify));
+        Shortcut("快速选字", p[Command.SelectText].ToString());
         Shortcut("滚动", $"{p[Command.Scroll]} + 方向键");
         Shortcut("中键", p[Command.MiddleButton].ToString());
         Shortcut("锁定 / 释放左键", p[Command.Drag].ToString());
@@ -212,6 +217,7 @@ public partial class MainWindow
         Shortcut("切换屏幕", p[Command.Screen].ToString());
         Shortcut("左击并退出", ".");
         Shortcut("退出控制", $"{p[Command.Quit]} 或 Esc");
+        Shortcut("控件提示中选字", "空格");
         Guide.Text = $"按 {p.Chord(p.Identify)}，或在鼠标控制中按 {p[Command.Controls]}。按 Tab 切换当前窗口和整个屏幕，输入目标上的字母。" +
             (p.AutoClick ? "选中后自动左击并退出。" : $"选中后按 {p[Command.LeftButton]} 左击，或按 {p[Command.RightButton]} 右击。");
     }

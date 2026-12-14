@@ -6,6 +6,8 @@ using System.Windows.Media;
 using Rectangle = System.Drawing.Rectangle;
 
 using MouseMaster.Windows.Input;
+using MouseMaster.Windows.Hints;
+using MouseMaster.Windows.Configuration;
 using MouseMaster.Windows.Interop;
 
 namespace MouseMaster.Windows.Views;
@@ -42,6 +44,7 @@ internal sealed class Overlay : Window
         if (frame.Mode == Mode.Idle ||
             (frame.Mode == Mode.Mouse && !frame.Settings.Indicator))
         {
+            drawing.Frame = null;
             Hide();
             return;
         }
@@ -63,33 +66,40 @@ internal sealed class Overlay : Window
     private sealed class DrawingSurface : FrameworkElement
     {
         internal OverlayFrame? Frame { get; set; }
-        private static readonly Typeface Labels = new(new FontFamily("Consolas"),
-            FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+        private Typeface labels = null!;
+        private Brush background = null!, foreground = null!;
         private static readonly Typeface Heading = new("Microsoft YaHei UI");
         private static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(18, 34, 51));
-        private static readonly Brush Gold = new SolidColorBrush(Color.FromRgb(255, 223, 107));
         private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(47, 223, 202));
         private static readonly Pen Border = new(Ink, 1.5);
         private static readonly Pen Line = new(Accent, 2);
         private static readonly Pen Outline = new(new SolidColorBrush(Color.FromArgb(195, 15, 162, 192)), 1.5);
         private readonly FormattedText?[] alphabet = new FormattedText?[26];
         private double cachedSize;
-        private bool cachedDark;
+        private Preferences? cachedSettings;
 
         protected override void OnRender(DrawingContext dc)
         {
             if (Frame is not { } f || ActualWidth <= 0) return;
+            if (!ReferenceEquals(cachedSettings, f.Settings))
+            {
+                cachedSettings = f.Settings;
+                labels = LabelStyle.Typeface(f.Settings.LabelFont);
+                background = LabelStyle.Brush(f.Settings.LabelBackground, f.Settings.BackgroundTransparency);
+                foreground = LabelStyle.Brush(f.Settings.LabelForeground);
+                Array.Clear(alphabet);
+            }
             var dpi = VisualTreeHelper.GetDpi(this);
             double scale = dpi.DpiScaleX;
             dc.PushTransform(new ScaleTransform(1 / scale, 1 / dpi.DpiScaleY));
             int width = f.Screen.Width, height = f.Screen.Height;
             FormattedText Text(string value, double size, Brush brush, bool heading = false) =>
                 new(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                    heading ? Heading : Labels, size, brush, 1);
+                    heading ? Heading : labels, size, brush, 1);
             var title = Text(f.Status, 13 * scale, Brushes.White, true);
             double tx = (width - title.Width) / 2;
             double ty = 10 * scale;
-            if (f.Mode == Mode.Controls && f.Targets.Length != 0)
+            if (f.Mode is Mode.Controls or Mode.Text && f.Targets.Length != 0)
             {
                 // Avoid covering browser tabs or the taskbar with the status strip.
                 int fewest = int.MaxValue;
@@ -112,6 +122,8 @@ internal sealed class Overlay : Window
                     ty = y;
                 }
             }
+            if (f.Text is { Row.IsEmpty: false } preview && preview.Row.Top - f.Screen.Top < 80 * scale)
+                ty = height - title.Height - 24 * scale;
             dc.DrawRoundedRectangle(Ink, null,
                 new Rect(tx - 16 * scale, ty, title.Width + 32 * scale, title.Height + 14 * scale),
                 9 * scale, 9 * scale);
@@ -119,27 +131,52 @@ internal sealed class Overlay : Window
 
             void Label(string value, double x, double y, double font)
             {
-                bool dark = f.Settings.DarkLabels;
-                if (cachedSize != font || cachedDark != dark)
+                if (cachedSize != font)
                 {
                     Array.Clear(alphabet);
                     cachedSize = font;
-                    cachedDark = dark;
                 }
-                // Hint codes are one or two monospaced glyphs. Format each letter only once.
-                var color = dark ? Brushes.White : Ink;
                 FormattedText Glyph(char c) => c is >= 'A' and <= 'Z'
-                    ? alphabet[c - 'A'] ??= Text(c.ToString(), font, color)
-                    : Text(c.ToString(), font, color);
+                    ? alphabet[c - 'A'] ??= Text(c.ToString(), font, foreground)
+                    : Text(c.ToString(), font, foreground);
                 var text = Glyph(value[0]);
-                double w = Math.Ceiling(text.Width * value.Length) + 10, h = Math.Ceiling(text.Height) + 4;
+                var second = value.Length == 2 ? Glyph(value[1]) : null;
+                double w = Math.Ceiling(text.Width + (second?.Width ?? 0)) + 10, h = Math.Ceiling(text.Height) + 4;
                 double left = Math.Clamp(Math.Round(x - w / 2), 1, Math.Max(1, width - w - 1));
                 double top = Math.Clamp(Math.Round(y - h / 2), 1, Math.Max(1, height - h - 1));
-                dc.DrawRoundedRectangle(dark ? Ink : Gold, dark ? Line : Border, new Rect(left, top, w, h), 4, 4);
+                dc.DrawRoundedRectangle(background, f.Settings.DarkLabels ? Line : Border, new Rect(left, top, w, h), 4, 4);
                 dc.DrawText(text, new Point(left + 5, top + 2));
-                if (value.Length == 2) dc.DrawText(Glyph(value[1]), new Point(left + 5 + text.Width, top + 2));
+                if (second != null) dc.DrawText(second, new Point(left + 5 + text.Width, top + 2));
             }
 
+            if (f.Text is { } selection)
+            {
+                Rect Local(Rectangle r) => new(r.X - f.Screen.X, r.Y - f.Screen.Y, r.Width, r.Height);
+                if (!selection.Start.IsEmpty)
+                    dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(100, 47, 223, 202)), Line, Local(selection.Start));
+                if (selection.Characters.Length != 0)
+                {
+                    var row = Local(selection.Row);
+                    dc.DrawRectangle(null, Outline, row);
+                    dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(40, 47, 223, 202)), Line, Local(selection.Segment));
+                    double font = f.Settings.FontSize * scale;
+                    double slot = Math.Min(64 * scale, (width - 32 * scale) / selection.Characters.Length);
+                    double stripWidth = slot * selection.Characters.Length;
+                    double stripHeight = 54 * scale + font * 1.6;
+                    double left = (width - stripWidth) / 2;
+                    double top = row.Bottom + 10 * scale;
+                    if (top + stripHeight > height - 10 * scale) top = row.Top - stripHeight - 10 * scale;
+                    dc.DrawRoundedRectangle(Ink, null, new Rect(left - 8 * scale, top, stripWidth + 16 * scale,
+                        stripHeight), 8 * scale, 8 * scale);
+                    for (int i = 0; i < selection.Characters.Length; i++)
+                    {
+                        double x = left + (i + .5) * slot;
+                        var glyph = Text(selection.Characters[i], 20 * scale, Brushes.White, true);
+                        dc.DrawText(glyph, new Point(x - glyph.Width / 2, top + 7 * scale));
+                        Label(Preferences.HintKeys[i].ToString(), x, top + 40 * scale + font * .8, font);
+                    }
+                }
+            }
             if (f.Mode is Mode.Grid or Mode.Recursive)
             {
                 var a = f.Area;

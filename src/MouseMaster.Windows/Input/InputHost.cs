@@ -8,6 +8,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 
 using MouseMaster.Windows.Configuration;
+using MouseMaster.Windows.Hints;
 using MouseMaster.Windows.Interop;
 
 namespace MouseMaster.Windows.Input;
@@ -18,7 +19,7 @@ internal sealed partial class InputHost : IDisposable
 {
     private readonly Thread thread;
     private readonly Action<OverlayFrame> present;
-    private readonly Func<CancellationToken, Task<bool>> hideForCapture;
+    private readonly Func<CancellationToken, Task<bool>> hideOverlay;
     private readonly Native.KeyboardProc callback;
     private readonly PointerMotion motion = new();
     private readonly HashSet<int> swallowed = [];
@@ -28,13 +29,14 @@ internal sealed partial class InputHost : IDisposable
     private nint hook;
     private int hotkeyDown;
     private Preferences settings = new();
+    private System.Windows.Size glyphSize;
     private bool registered;
     private long drainUntil;
 
-    public InputHost(Action<OverlayFrame> present, Func<CancellationToken, Task<bool>> hideForCapture)
+    public InputHost(Action<OverlayFrame> present, Func<CancellationToken, Task<bool>> hideOverlay)
     {
         this.present = present;
-        this.hideForCapture = hideForCapture;
+        this.hideOverlay = hideOverlay;
         callback = OnKey;
         using var ready = new ManualResetEventSlim();
         Exception? failure = null;
@@ -67,6 +69,7 @@ internal sealed partial class InputHost : IDisposable
     public void Configure(Preferences next, bool enable) => source.Dispatcher.Invoke(() =>
     {
         next.Validate();
+        var measured = LabelStyle.Measure(next);
         End();
         var previous = settings;
         bool restore = registered;
@@ -75,6 +78,7 @@ internal sealed partial class InputHost : IDisposable
         {
             if (enable) Register(next);
             settings = next;
+            glyphSize = measured;
         }
         catch
         {
@@ -173,8 +177,8 @@ internal sealed partial class InputHost : IDisposable
         {
             if (key is 0xA0 or 0xA1) return false;
             uint modifiers = (alt ? 1u : 0u) | (control ? 2u : 0u) |
-                (Native.GetAsyncKeyState(0x10) < 0 ? 4u : 0u);
-            if (win || modifiers != Preferences.ModifierCodes[settings.Modifier] ||
+                (Native.GetAsyncKeyState(0x10) < 0 ? 4u : 0u) | (win ? 8u : 0u);
+            if (modifiers != Preferences.ModifierCodes[settings.Modifier] ||
                 (key != settings.Activate && key != settings.Identify)) End();
             return false;
         }
@@ -189,7 +193,7 @@ internal sealed partial class InputHost : IDisposable
 
     private void CheckState()
     {
-        if (mode == Mode.Controls && foreground != Native.GetForegroundWindow())
+        if (mode is Mode.Controls or Mode.Text && foreground != Native.GetForegroundWindow())
             Back();
         if (mode != Mode.Idle || hook == 0) return;
         if (swallowed.Count > 0 && Environment.TickCount64 < drainUntil) return;

@@ -13,8 +13,10 @@
             <DockPanel>
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,32">
                     <Image Source="/Assets/mousemaster.png" Width="34" Height="34"/>
-                    <TextBlock Text="MouseMaster" FontFamily="Segoe UI" FontWeight="Bold"
-                               VerticalAlignment="Center" FontSize="19" Margin="8,0,0,0"/>
+                    <StackPanel Margin="8,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="MouseMaster" FontFamily="Segoe UI" FontWeight="Bold" FontSize="19"/>
+                        <TextBlock x:Name="VersionLabel" FontFamily="Segoe UI" FontSize="12" Foreground="{StaticResource Muted}"/>
+                    </StackPanel>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom">
                     <Border Background="#F4F6FD" CornerRadius="10" Padding="14" Margin="0,0,0,12">
@@ -66,7 +68,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="键盘控制" FontSize="19" FontWeight="SemiBold" Foreground="White"/>
-                                    <TextBlock x:Name="Activation" FontSize="25" FontFamily="Segoe UI"
+                                    <TextBlock x:Name="Activation" FontSize="25" FontFamily="Segoe UI" TextWrapping="Wrap"
                                                Foreground="#FFCC89" FontWeight="Bold" Margin="0,8,0,6"/>
                                     <TextBlock x:Name="Directions" TextWrapping="Wrap" Foreground="#DFE5FF" LineHeight="24"/>
                                 </StackPanel>

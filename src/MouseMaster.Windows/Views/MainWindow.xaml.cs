@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        VersionLabel.Text = $"v{typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
         string? error = null;
         try { settings = Preferences.Load(); }
         catch (Exception e) { error = $"设置读取失败，已使用默认值。{e.Message}"; }
@@ -70,6 +71,7 @@ public partial class MainWindow : Window
             Mode.Idle => "等待快捷键",
             Mode.Mouse => "鼠标控制中",
             Mode.Controls => "控件提示中",
+            Mode.Text => "快速选字中",
             _ => "网格定位中"
         };
         StateDot.Fill = enabled ? Brushes.SeaGreen : Brushes.DarkOrange;

@@ -51,7 +51,7 @@ internal static class VisualTargets
         }
     }
 
-    internal static Target[] Find(Rectangle area, nint window, int font, bool narrow,
+    internal static Target[] Find(Rectangle area, nint window, int font, Size labelSize, bool narrow,
         bool overlayHidden, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -79,7 +79,7 @@ internal static class VisualTargets
             ArrayPool<int>.Shared.Return(pixels, clearArray: true);
         }
         token.ThrowIfCancellationRequested();
-        return Place(candidates, area, window, width, height, font, narrow, token);
+        return Place(candidates, area, window, width, height, font, labelSize, narrow, token);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -208,9 +208,9 @@ internal static class VisualTargets
     }
 
     private static Target[] Place(List<Candidate> candidates, Rectangle area, nint window, int w, int h,
-        int font, bool narrow, CancellationToken token)
+        int font, Size labelSize, bool narrow, CancellationToken token)
     {
-        int labelWidth = (int)Math.Ceiling(font * 1.2) + 13, labelHeight = (int)Math.Ceiling(font * 1.2) + 7;
+        int labelWidth = labelSize.Width, labelHeight = labelSize.Height;
         int columns = (area.Width + labelWidth - 1) / labelWidth;
         int rows = (area.Height + labelHeight - 1) / labelHeight;
         // Keep offsets small so neighboring targets can still be distinguished.
