@@ -15,6 +15,8 @@ public partial class MainWindow
     private Brush Muted => (Brush)FindResource("Muted");
     private Brush Accent => (Brush)FindResource("Accent");
     private ComboBox modifier = null!, activateKey = null!, identifyKey = null!;
+    private ComboBox pauseModifier = null!, pauseKey = null!;
+    private CheckBox exitOnUnboundKey = null!;
     private ComboBox precisionKey = null!;
     private ComboBox characterKey = null!;
     private CheckBox startAtLogin = null!;
@@ -90,6 +92,14 @@ public partial class MainWindow
         modifier = Key(global, "组合修饰键", Preferences.Modifiers);
         activateKey = Key(global, "开启或结束鼠标控制");
         identifyKey = Key(global, "直接显示控件提示");
+        var pause = Group(Keyboard, "临时停用", "按一次暂停，再按一次恢复。字母和数字需搭配修饰键，单键会在所有应用中生效。");
+        pauseModifier = Key(pause, "暂停修饰键", Preferences.PauseModifiers);
+        pauseKey = Key(pause, "暂停 / 恢复快捷键", Preferences.PauseKeys);
+        foreach (var box in new[] { pauseModifier, pauseKey })
+        {
+            box.DisplayMemberPath = "Value";
+            box.SelectedValuePath = "Key";
+        }
         var map = Group(Keyboard, "鼠标控制模式", "每个动作使用不同的按键。Esc 始终可用，句号键可左击并退出。");
         precisionKey = Key(map, "精细移动（按住）", Preferences.PrecisionKeys);
         precisionKey.DisplayMemberPath = "Value";
@@ -127,7 +137,9 @@ public partial class MainWindow
         startAtLogin = Option(general, "开机自启（当前用户登录 Windows 后在托盘运行）");
         closeToTray = Option(general, "关闭窗口时最小化到托盘，双击托盘图标重新打开");
         indicator = Option(general, "鼠标控制时在屏幕顶部显示状态条");
-        Group(General, "临时停用", "在左下角或托盘菜单中暂停快捷键，程序会立即结束当前操作并释放全局快捷键。下次启动会重新启用。");
+        var mouse = Group(General, "鼠标控制", "关闭后，未绑定的按键仍会传给当前应用，鼠标控制保持开启。按 Esc 可随时退出鼠标控制。");
+        exitOnUnboundKey = Option(mouse, "按下未绑定的按键时自动退出鼠标控制");
+        Group(General, "临时停用", "用全局快捷键（默认 Pause）、左下角按钮或托盘菜单暂停和恢复。暂停时立即结束当前操作，只保留暂停 / 恢复快捷键。可在「快捷键」中改键。下次启动会重新启用。");
         Group(General, "MouseMaster-Windows", "Lite 和 Portable 共用当前 Windows 账户的设置。更换版本前，请先从托盘退出正在运行的程序。");
     }
 
@@ -137,6 +149,9 @@ public partial class MainWindow
         modifier.SelectedIndex = p.Modifier;
         activateKey.SelectedItem = p.Activate.ToString();
         identifyKey.SelectedItem = p.Identify.ToString();
+        pauseModifier.SelectedValue = p.PauseModifier;
+        pauseKey.SelectedValue = p.PauseKey;
+        exitOnUnboundKey.IsChecked = p.ExitOnUnboundKey;
         precisionKey.SelectedValue = p.PrecisionKey;
         characterKey.SelectedValue = p.CharacterKey;
         for (int i = 0; i < actions.Length; i++) actions[i].SelectedItem = p.Keys[i].ToString();
@@ -161,6 +176,9 @@ public partial class MainWindow
         Modifier = modifier.SelectedIndex,
         Activate = ((string)activateKey.SelectedItem)[0],
         Identify = ((string)identifyKey.SelectedItem)[0],
+        PauseModifier = (uint)pauseModifier.SelectedValue,
+        PauseKey = (int)pauseKey.SelectedValue,
+        ExitOnUnboundKey = exitOnUnboundKey.IsChecked == true,
         PrecisionKey = (int)precisionKey.SelectedValue,
         CharacterKey = (int)characterKey.SelectedValue,
         Keys = string.Concat(actions.Select(box => (string)box.SelectedItem)),
@@ -220,6 +238,8 @@ public partial class MainWindow
             Row(Shortcuts, name, key);
         }
         Shortcut("控件提示", p.Chord(p.Identify));
+        toggleItem.ShortcutKeyDisplayString = input.PauseAvailable ? p.PauseChord : "";
+        Shortcut("暂停 / 恢复", input.PauseAvailable ? p.PauseChord : "未注册");
         Shortcut("快速选字", p[Command.SelectText].ToString());
         Shortcut("鼠标前进", p[Command.Forward].ToString());
         Shortcut("鼠标后退", p[Command.Back].ToString());

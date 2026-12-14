@@ -31,6 +31,9 @@ internal sealed partial class InputHost : IDisposable
     private Preferences settings = new();
     private System.Windows.Size glyphSize;
     private bool registered;
+    private const int PauseId = 3;
+    private bool pauseRegistered;
+    public event Action? ToggleRequested;
     private long drainUntil;
 
     public InputHost(Action<OverlayFrame> present, Func<CancellationToken, Task<bool>> hideOverlay)
@@ -66,29 +69,60 @@ internal sealed partial class InputHost : IDisposable
         }
     }
 
-    public void Configure(Preferences next, bool enable) => source.Dispatcher.Invoke(() =>
+    public void Configure(Preferences next, bool enable, bool startup = false) => source.Dispatcher.Invoke(() =>
     {
         next.Validate();
         var measured = LabelStyle.Measure(next);
         End();
-        var previous = settings;
         bool restore = registered;
+        bool restorePause = pauseRegistered;
         Unregister();
+        UnregisterPause();
         try
         {
             if (enable) Register(next);
+            // An existing conflict must not prevent an upgrade or unrelated settings changes.
+            bool pauseChanged = next.PauseModifier != settings.PauseModifier || next.PauseKey != settings.PauseKey;
+            if (!RegisterPause(next) && !startup && (restorePause || pauseChanged))
+                throw new InvalidOperationException($"无法注册 {next.PauseChord}，请更换暂停 / 恢复快捷键。");
             settings = next;
             glyphSize = measured;
         }
         catch
         {
-            if (restore) Register(previous);
+            Unregister();
+            if (restorePause) RegisterPause(settings);
+            if (restore) Register(settings);
             throw;
         }
     });
 
     public bool Enabled => source.Dispatcher.Invoke(() => registered);
+    public bool PauseAvailable => source.Dispatcher.Invoke(() => pauseRegistered);
     public void Cancel() => source.Dispatcher.Invoke(End);
+
+    public void SetEnabled(bool enable) => source.Dispatcher.Invoke(() =>
+    {
+        if (registered == enable) return;
+        if (enable) Register(settings);
+        else
+        {
+            End();
+            Unregister();
+        }
+    });
+
+    private bool RegisterPause(Preferences p)
+    {
+        pauseRegistered = Native.RegisterHotKey(source.Handle, PauseId, p.PauseModifier | 0x4000, (uint)p.PauseKey);
+        return pauseRegistered;
+    }
+
+    private void UnregisterPause()
+    {
+        if (pauseRegistered) Native.UnregisterHotKey(source.Handle, PauseId);
+        pauseRegistered = false;
+    }
 
     private void Register(Preferences p)
     {
@@ -113,7 +147,14 @@ internal sealed partial class InputHost : IDisposable
 
     private nint WindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message != 0x0312 || !registered) return 0;
+        if (message != 0x0312) return 0;
+        if (wParam == PauseId && pauseRegistered)
+        {
+            handled = true;
+            ToggleRequested?.Invoke();
+            return 0;
+        }
+        if (!registered || (wParam != 1 && wParam != 2)) return 0;
         handled = true;
         try
         {
@@ -173,13 +214,16 @@ internal sealed partial class InputHost : IDisposable
         bool control = Native.GetAsyncKeyState(0x11) < 0;
         bool alt = Native.GetAsyncKeyState(0x12) < 0;
         bool win = Native.GetAsyncKeyState(0x5B) < 0 || Native.GetAsyncKeyState(0x5C) < 0;
+        uint modifiers = (alt ? 1u : 0u) | (control ? 2u : 0u) |
+            (Native.GetAsyncKeyState(0x10) < 0 ? 4u : 0u) | (win ? 8u : 0u);
+        // Even single-key hotkeys must reach RegisterHotKey before a label or grid consumes them.
+        if (pauseRegistered && key == settings.PauseKey && modifiers == settings.PauseModifier)
+            return false;
         if (control || alt || win)
         {
             if (key is 0xA0 or 0xA1) return false;
-            uint modifiers = (alt ? 1u : 0u) | (control ? 2u : 0u) |
-                (Native.GetAsyncKeyState(0x10) < 0 ? 4u : 0u) | (win ? 8u : 0u);
             if (modifiers != Preferences.ModifierCodes[settings.Modifier] ||
-                (key != settings.Activate && key != settings.Identify)) End();
+                (key != settings.Activate && key != settings.Identify)) HandleUnboundKey();
             return false;
         }
         // Hint labels and grid commands must not turn into held mouse commands on return.
@@ -187,8 +231,13 @@ internal sealed partial class InputHost : IDisposable
             held.Add(key);
         if (KeyPressed(key)) return true;
         held.Remove(key);
-        End();
+        HandleUnboundKey();
         return false;
+    }
+
+    private void HandleUnboundKey()
+    {
+        if (mode != Mode.Mouse || settings.ExitOnUnboundKey) End();
     }
 
     private void CheckState()
@@ -208,6 +257,7 @@ internal sealed partial class InputHost : IDisposable
         source.Dispatcher.Invoke(() =>
         {
             Unregister();
+            UnregisterPause();
             End();
             cleanup.Stop();
             if (hook != 0) Native.UnhookWindowsHookEx(hook);

@@ -26,12 +26,32 @@ internal sealed record Preferences
     public static readonly string[] Modifiers = ["Alt", "Ctrl + Alt", "Ctrl + Shift", "Alt + Shift",
         "Win", "Win + Ctrl", "Win + Alt", "Win + Shift", "Win + Ctrl + Shift", "Win + Ctrl + Alt", "Win + Alt + Shift"];
     public static readonly uint[] ModifierCodes = [1, 3, 6, 5, 8, 10, 9, 12, 14, 11, 13];
+    public static readonly IReadOnlyDictionary<uint, string> PauseModifiers = new Dictionary<uint, string>
+    {
+        [0] = "无", [1] = "Alt", [2] = "Ctrl", [3] = "Ctrl + Alt", [6] = "Ctrl + Shift",
+        [5] = "Alt + Shift", [8] = "Win", [10] = "Win + Ctrl", [9] = "Win + Alt"
+    };
+    public static readonly IReadOnlyDictionary<int, string> PauseKeys = BuildPauseKeys();
     public static readonly string[] HintSources = ["视觉", "精确视觉", "Windows UIA", "字母网格"];
     public const string Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     public const string HintKeys = "QWERTASDFGZXCVBYUIOPHJKLNM";
     public static readonly IReadOnlyDictionary<int, string> PrecisionKeys = BuildPrecisionKeys();
     public static readonly IReadOnlyDictionary<int, string> CharacterKeys = PrecisionKeys
         .Where(pair => pair.Key != (int)VirtualKey.CapsLock).ToDictionary();
+
+    private static Dictionary<int, string> BuildPauseKeys()
+    {
+        var keys = new Dictionary<int, string>
+        {
+            [(int)VirtualKey.Pause] = "Pause",
+            [(int)VirtualKey.Scroll] = "Scroll Lock",
+            [(int)VirtualKey.Insert] = "Insert"
+        };
+        // F12 is reserved for the debugger by Windows.
+        for (int i = 0; i < 11; i++) keys.Add((int)VirtualKey.F1 + i, $"F{i + 1}");
+        foreach (char key in Letters + "0123456789") keys.Add(key, key.ToString());
+        return keys;
+    }
 
     private static Dictionary<int, string> BuildPrecisionKeys()
     {
@@ -48,6 +68,11 @@ internal sealed record Preferences
     public int Modifier { get; init; }
     public char Activate { get; init; } = 'E';
     public char Identify { get; init; } = 'F';
+    public bool ExitOnUnboundKey { get; init; } = true;
+    public uint PauseModifier { get; init; }
+    public int PauseKey { get; init; } = (int)VirtualKey.Pause;
+    internal string PauseChord => PauseModifier == 0 ? PauseKeys[PauseKey]
+        : $"{PauseModifiers[PauseModifier]} + {PauseKeys[PauseKey]}";
     public string Keys { get; init; } = "IJKLUOPBXVGTRFCQSYH";
     public int CharacterKey { get; init; } = (int)VirtualKey.Space;
     internal string CharacterLabel => CharacterKeys[CharacterKey];
@@ -91,6 +116,16 @@ internal sealed record Preferences
         if (Modifier < 0 || Modifier >= Modifiers.Length || !Letters.Contains(Activate) ||
             !Letters.Contains(Identify) || Activate == Identify)
             throw new InvalidDataException("两个全局快捷键需要使用不同的字母。");
+        if (!PauseModifiers.ContainsKey(PauseModifier) || !PauseKeys.ContainsKey(PauseKey))
+            throw new InvalidDataException("请选择有效的暂停 / 恢复快捷键。");
+        if (PauseModifier == 0 && PauseKey is >= '0' and <= '9' or >= 'A' and <= 'Z')
+            throw new InvalidDataException("用字母或数字暂停时，请添加修饰键，以免影响正常输入。");
+        if (PauseKey == (int)VirtualKey.Pause && (PauseModifier & 2) != 0)
+            throw new InvalidDataException("Ctrl + Pause 会触发 Break，请更换暂停键或去掉 Ctrl。");
+        if (PauseModifier == ModifierCodes[Modifier] && (PauseKey == Activate || PauseKey == Identify))
+            throw new InvalidDataException("暂停 / 恢复不能与鼠标控制或控件提示使用相同的快捷键。");
+        if (PauseModifier == 0 && (PauseKey == PrecisionKey || PauseKey == CharacterKey))
+            throw new InvalidDataException("暂停 / 恢复单键不能与精细移动或逐字选取重复。");
         if (Keys is null || Keys.Length != Names.Length || !Keys.All(Letters.Contains))
             throw new InvalidDataException("请为每个动作选择一个字母键。");
         for (int i = 0; i < Keys.Length; i++)

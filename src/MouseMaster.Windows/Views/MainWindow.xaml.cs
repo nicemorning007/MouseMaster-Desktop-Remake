@@ -41,7 +41,8 @@ public partial class MainWindow : Window
         icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application;
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("打开 MouseMaster", null, (_, _) => Restore());
-        toggleItem.Click += (_, _) => ToggleEnabled(this, new RoutedEventArgs());
+        toggleItem.Click += (_, _) => ToggleShortcuts();
+        input.ToggleRequested += () => Dispatcher.InvokeAsync(ToggleShortcuts);
         menu.Items.Add(toggleItem);
         menu.Items.Add("结束当前操作", null, (_, _) => input.Cancel());
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -56,9 +57,14 @@ public partial class MainWindow : Window
             startAtLogin.IsEnabled = false;
             error ??= $"无法读取开机自启设置。{e.Message}";
         }
-        RefreshHome();
         HomeNav.IsChecked = true;
-        TryConfigure(settings, true);
+        if (TryConfigure(settings, false, startup: true))
+        {
+            ToggleShortcuts();
+            if (!input.PauseAvailable)
+                error ??= PauseWarning;
+        }
+        RefreshHome();
         if (error != null) Notify(error, true);
     }
 
@@ -94,6 +100,7 @@ public partial class MainWindow : Window
     }
 
     private string MotionDescription => $"按住方向键持续移动。按住 Shift 减速，按住 {settings.PrecisionLabel} 精细移动。";
+    private string PauseWarning => $"无法注册 {settings.PauseChord}，请在「快捷键」中更换暂停 / 恢复快捷键。";
 
     private void Navigate(object sender, RoutedEventArgs args)
     {
@@ -101,10 +108,10 @@ public partial class MainWindow : Window
         RadioButton[] items = [HomeNav, KeyNav, MotionNav, HintNav, GeneralNav];
         string[] descriptions = [
             "这里显示当前生效的按键。进入鼠标控制后，按 Esc 即可退出。",
-            "全局快捷键可随时使用。单键操作仅在对应模式下生效。",
+            "暂停 / 恢复可在任意窗口使用。鼠标动作键仅在对应模式下生效。",
             MotionDescription,
             "通过字母标签或逐步缩小网格，定位屏幕上的目标。",
-            "管理开机自启、窗口关闭行为和屏幕提示。"
+            "管理开机自启、窗口关闭行为、屏幕提示和鼠标控制退出方式。"
         ];
         int index = Array.IndexOf(items, sender);
         for (int i = 0; i < pages.Length; i++)
@@ -117,11 +124,11 @@ public partial class MainWindow : Window
             Notify(index == 0 ? "请先退出其他使用相同快捷键的控鼠程序。" : "保存后立即生效，无需重启。");
     }
 
-    private bool TryConfigure(Preferences next, bool enable)
+    private bool TryConfigure(Preferences next, bool enable, bool startup = false)
     {
         try
         {
-            input.Configure(next, enable);
+            input.Configure(next, enable, startup);
             enabled = enable;
             return true;
         }
@@ -134,10 +141,20 @@ public partial class MainWindow : Window
         finally { RefreshState(); }
     }
 
-    private void ToggleEnabled(object sender, RoutedEventArgs args)
+    private void ToggleEnabled(object sender, RoutedEventArgs args) => ToggleShortcuts();
+
+    private void ToggleShortcuts()
     {
-        if (TryConfigure(settings, !enabled))
-            Notify(enabled ? "快捷键已启用。" : "已暂停，现有按键可正常输入。");
+        if (exiting) return;
+        try
+        {
+            input.SetEnabled(!enabled);
+            enabled = !enabled;
+            Notify(enabled ? "快捷键已启用。" : input.PauseAvailable
+                ? $"已暂停，按 {settings.PauseChord} 恢复。" : "已暂停，可在托盘菜单中恢复。");
+        }
+        catch (Exception e) { Notify(e.Message, true); }
+        finally { RefreshState(); }
     }
 
     private void Defaults(object sender, RoutedEventArgs args)
@@ -173,7 +190,8 @@ public partial class MainWindow : Window
             dirty = false;
             RefreshHome();
             if (Home.IsVisible) Actions.Visibility = Visibility.Collapsed;
-            Notify(enabled ? "设置已保存并生效。" : "设置已保存。点击「启用快捷键」即可使用。");
+            if (!input.PauseAvailable) Notify($"设置已保存。{PauseWarning}", true);
+            else Notify(enabled ? "设置已保存并生效。" : $"设置已保存。按 {settings.PauseChord} 恢复。");
         }
         catch (Exception e) { Notify(e.Message, true); }
     }
