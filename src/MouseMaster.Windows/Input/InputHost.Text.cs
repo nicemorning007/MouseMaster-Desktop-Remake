@@ -136,7 +136,7 @@ internal sealed partial class InputHost
         characters = [];
         targets = textTargets;
         prefix = "";
-        string step = firstTarget >= 0 ? $"起始 {textTargets[firstTarget].Label}    输入结束标签" :
+        string step = firstTarget >= 0 ? $"起始 {textTargets[firstTarget].Label}    输入结束标签，或按 Enter 仅选起始标签" :
             firstCharacter == null ? "输入起始标签" : "输入结束标签";
         status = (message ?? $"{(byCharacter ? "逐字选取" : "快速选字")} · {TextSource}    {step}") + TextHelp;
         var start = firstTarget < 0 ? firstCharacter?.Bounds ?? default : textTargets[firstTarget].Bounds;
@@ -190,6 +190,11 @@ internal sealed partial class InputHost
         if (key == (int)Keys.Back) { UndoText(); return; }
         if (scan != null || textPreview == null) return;
         if (foreground != Native.GetForegroundWindow()) { Back(); return; }
+        if (!byCharacter && key == (int)Keys.Enter && firstTarget >= 0 && prefix.Length == 0)
+        {
+            PickQuickTarget(firstTarget);
+            return;
+        }
         int index = MatchLabel(key, currentLine == null ? null : textPreview.Labels);
         if (index < 0) return;
         if (!byCharacter) PickQuickTarget(index);

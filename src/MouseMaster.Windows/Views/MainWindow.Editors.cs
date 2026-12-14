@@ -117,7 +117,7 @@ public partial class MainWindow
         wholeScreen = Option(labels, "默认查找鼠标所在屏幕的控件（包括任务栏）");
         autoClick = Option(labels, "选中控件或字母网格标签后自动左击并退出");
         BuildLabelStyle();
-        Group(Hints, "选字", "快速选字（默认 S）只需输入首尾两个标签。控件提示中按逐字选取键（默认空格），可分别指定首尾字符，需应用提供 UIA 字符位置。两种方式均在当前窗口内拖选，退格键撤回，Esc 取消。");
+        Group(Hints, "选字", "快速选字（默认 S）时，输入起始标签后按 Enter 只选该标签下的文字，或输入结束标签选取一段文字。控件提示中按逐字选取键（默认空格），可分别指定首尾字符，需应用提供 UIA 字符位置。两种方式均在当前窗口内拖选，退格键撤回，Esc 取消。");
         Group(Hints, "在提示中切换", "控件提示和选字时，按 ] 切换视觉与精确视觉，按 [ 使用 Windows UIA。控件提示中按分号显示网格，Tab 切换窗口与屏幕。");
         var mesh = Group(Hints, "字母网格", "未识别到控件时也会显示此网格。空间不足时会自动减少行列，避免标签重叠。");
         columns = Range(mesh, "最多列数", 4, 26, 1, "列");
